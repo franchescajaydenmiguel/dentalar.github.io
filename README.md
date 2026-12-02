@@ -42,29 +42,11 @@ py scripts/convert_dicom.py --input_dir "S2428" --stride 8 --scale 0.5 --format 
 
 ---
 
-## 🦷 5-Mesh Polygonal 3D GLB Architecture
+## S2428 anatomical prototype
 
-In addition to 2D slice scrubbing, the scan can be visualized as a **single performant GLB container** (`data/tooth_5_densities.glb`) containing 5 distinct polygonal meshes representing depth densities and anatomical compartments:
+The viewer loads `data/tooth_anatomy.glb` (85.2 MB, approximately 4.72 million triangles). The desktop and XR Blocks controls independently show or hide Enamel, Dentin, and Pulp Chamber & Root Canal. The desktop controls also adjust opacity. The layers retain the exported colors and share one crown-up model transform.
 
-1. **`Density_1_PulpCanal`** (Isovalue 7,500): Internal pulp chamber and root canal lumen (Crimson Red).
-2. **`Density_2_InnerDentin`** (Isovalue 13,500): Predentin and inner dentinal tubule boundary (Amber).
-3. **`Density_3_BulkDentin`** (Isovalue 17,500): Bulk mineralized dentin and cementum (Ivory Bone).
-4. **`Density_4_DEJ_Boundary`** (Isovalue 20,500): Dentin-Enamel Junction transition interface (Cyan Mineral).
-5. **`Density_5_EnamelCap`** (Isovalue 22,500): Hyper-dense coronal enamel cap (Translucent Pearl).
-
-### Features:
-* **Interactive Layer Peeling**: A depth slider smoothly peels layers from enamel down to the internal pulp cavity.
-* **Independent Layer Toggles**: Clickable chips allow toggling individual layers on or off.
-* **Enamel Translucency**: Tune outer enamel opacity to view internal structures while preserving the coronal silhouette.
-* **Dual/Combined Mode**: View the 3D polygonal tooth and the live 2D CT cutting plane simultaneously.
-* **Ultra-Lightweight**: Only **3.26 MB** and **~200,000 triangles** total, running at 90+ FPS in WebXR.
-
-### Running the GLB Converter
-```bash
-py scripts/dicom_to_glb.py --input_dir "S2428" --output "data/tooth_5_densities.glb" --stride 8 --scale 0.5 --max_faces 40000
-```
-
----
+The legacy `data/tooth_5_densities.glb` remains available for comparison.
 
 ## 🥽 WebXR & XR Blocks Architecture
 
@@ -89,7 +71,7 @@ The web viewer leverages Google's **XR Blocks** SDK and **Three.js**:
 
 ```bash
 # Start a local web server
-py -m http.server 8000
+python -m http.server 8000 --bind 127.0.0.1
 
 # Open in browser
 http://localhost:8000

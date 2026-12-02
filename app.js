@@ -17,40 +17,17 @@ const state = {
   widthMm: 8.84,
   heightMm: 7.80,
 
-  // 3D Polygonal Mesh state
-  peelLevel: 5, // 1 (Pulp only) to 5 (Full Tooth)
-  enamelOpacity: 35, // 0 to 100%
-  layerOpacity: {
-    Density_1_PulpCanal: 100,
-    Density_2_InnerDentin: 85,
-    Density_3_BulkDentin: 80,
-    Density_4_DEJ_Boundary: 65,
-    Density_5_EnamelCap: 35,
-  },
-  layerVisibility: {
-    Density_1_PulpCanal: true,
-    Density_2_InnerDentin: true,
-    Density_3_BulkDentin: true,
-    Density_4_DEJ_Boundary: true,
-    Density_5_EnamelCap: true,
-  },
+  layerOpacity: { enamel: 100, dentin: 100, pulp: 100 },
+  layerVisibility: { enamel: true, dentin: true, pulp: true },
 };
 
-const LAYER_ORDER = [
-  'Density_1_PulpCanal',
-  'Density_2_InnerDentin',
-  'Density_3_BulkDentin',
-  'Density_4_DEJ_Boundary',
-  'Density_5_EnamelCap',
-];
-
-const PEEL_LABELS = {
-  1: '1/5: Pulp Chamber & Root Canal',
-  2: '2/5: + Inner Dentin',
-  3: '3/5: + Outer Dentin',
-  4: '4/5: + Dentin–Enamel Junction (DEJ)',
-  5: 'All 5 Layers (Full Tooth)',
-};
+const LAYERS = new Map([
+  ['Enamel', 'enamel'],
+  ['Dentin', 'dentin'],
+  ['Pulp Chamber & Root Canal', 'pulp'],
+]);
+const DISPLAY_SCALE = 10; // glTF is in meters; show a ~24 cm specimen.
+const MM_TO_DISPLAY_M = DISPLAY_SCALE / 1000;
 
 // Texture cache and preloader
 const textureLoader = new THREE.TextureLoader();
@@ -67,8 +44,7 @@ const meshLayers = new Map();
 
 // Spatial UI element references
 let spatialModeBtn = null;
-let spatialPeelSlider = null;
-let spatialPeelText = null;
+const spatialLayerButtons = new Map();
 let spatialDepthSlider = null;
 let spatialSliceText = null;
 let spatialDensitySlider = null;
@@ -100,11 +76,7 @@ const dom = {
 
   // Mesh Controls
   meshControlsGroup: document.getElementById('mesh-controls-group'),
-  sliderPeel: document.getElementById('slider-peel'),
-  peelVal: document.getElementById('peel-val'),
   layerChips: document.getElementById('layer-chips'),
-  sliderEnamelOpacity: document.getElementById('slider-enamel-opacity'),
-  enamelOpacityVal: document.getElementById('enamel-opacity-val'),
   btnIsolatePulp: document.getElementById('btn-isolate-pulp'),
 
   // Slice Controls
@@ -192,78 +164,38 @@ function startBackgroundPreloading() {
 /**
  * Load 5-mesh polygonal GLB into the Three.js scene.
  */
-function loadToothGLB() {
-  return new Promise((resolve, reject) => {
-    const glbUrl =
-      state.manifest && state.manifest.glb_path
-        ? state.manifest.glb_path
-        : 'data/tooth_5_densities.glb';
-
-    gltfLoader.load(
-      glbUrl,
-      (gltf) => {
-        gltfToothGroup = gltf.scene;
-
-        // Physical coordinates in GLB are in millimeters (height: 23.85mm).
-        // Scaling by 0.01 converts 23.85 mm to 0.2385 m (23.85 cm), perfectly fitting the 0.24m AR bounding cage.
-        gltfToothGroup.scale.setScalar(0.01);
-        gltfToothGroup.position.set(0, 0, 0);
-
-        gltfToothGroup.traverse((child) => {
-          if (child.isMesh) {
-            meshLayers.set(child.name, child);
-            child.castShadow = true;
-            child.receiveShadow = true;
-            child.material.side = THREE.DoubleSide;
-
-            // Render order & alpha sorting: inner layers render first, translucent outer layers render last
-            if (child.name === 'Density_1_PulpCanal') {
-              child.renderOrder = 1;
-              child.material.depthWrite = true;
-            } else if (child.name === 'Density_2_InnerDentin') {
-              child.renderOrder = 2;
-              child.material.transparent = true;
-              child.material.depthWrite = false;
-            } else if (child.name === 'Density_3_BulkDentin') {
-              child.renderOrder = 3;
-              child.material.transparent = true;
-              child.material.depthWrite = false;
-            } else if (child.name === 'Density_4_DEJ_Boundary') {
-              child.renderOrder = 4;
-              child.material.transparent = true;
-              child.material.depthWrite = false;
-            } else if (child.name === 'Density_5_EnamelCap') {
-              child.renderOrder = 5;
-              child.material.transparent = true;
-              child.material.opacity = state.enamelOpacity / 100;
-              child.material.depthWrite = false;
-            }
-            if (Object.hasOwn(state.layerOpacity, child.name)) {
-              const alpha = state.layerOpacity[child.name] / 100;
-              const materials = Array.isArray(child.material) ? child.material : [child.material];
-              materials.forEach((material) => {
-                material.opacity = alpha;
-                material.transparent = alpha < 1;
-                material.depthWrite = alpha >= 1;
-              });
-            }
-          }
-        });
-
-        if (anatomyGroup) {
-          anatomyGroup.add(gltfToothGroup);
-        }
-
-        console.log(`Loaded GLB with ${meshLayers.size} density meshes:`, Array.from(meshLayers.keys()));
-        resolve(gltfToothGroup);
-      },
-      undefined,
-      (err) => {
-        console.error('Failed to load GLB:', err);
-        reject(err);
-      }
-    );
+async function loadToothGLB() {
+  const glbUrl = state.manifest?.glb_path ?? 'data/tooth_anatomy.glb';
+  const started = performance.now();
+  const gltf = await gltfLoader.loadAsync(glbUrl, (event) => {
+    const downloaded = (event.loaded / 1e6).toFixed(1);
+    dom.loadingSubtitle.textContent = event.lengthComputable && event.loaded >= event.total
+      ? 'Preparing anatomical meshes...'
+      : `Downloading anatomical model (${downloaded} MB)...`;
+    if (event.lengthComputable) dom.progressBar.style.width = `${100 * event.loaded / event.total}%`;
   });
+
+  const imported = new Map();
+  gltf.scene.traverse((child) => {
+    if (!child.isMesh) return;
+    const nodeIndex = gltf.parser.associations.get(child)?.nodes;
+    const name = gltf.parser.json.nodes[nodeIndex]?.name;
+    const id = LAYERS.get(name);
+    if (!id || imported.has(id)) throw new Error(`Unexpected anatomical mesh: ${name ?? child.name}`);
+    imported.set(id, child);
+  });
+  if (imported.size !== LAYERS.size) throw new Error('The GLB is missing an anatomical mesh.');
+
+  gltfToothGroup = gltf.scene;
+  gltfToothGroup.scale.setScalar(DISPLAY_SCALE);
+  for (const [id, mesh] of imported) {
+    meshLayers.set(id, mesh);
+    mesh.renderOrder = { pulp: 1, dentin: 2, enamel: 3 }[id];
+    mesh.visible = state.layerVisibility[id];
+    setLayerOpacity(id, state.layerOpacity[id]);
+  }
+  anatomyGroup.add(gltfToothGroup);
+  console.info(`Loaded ${imported.size} anatomical meshes in ${Math.round(performance.now() - started)} ms`);
 }
 
 /**
@@ -304,7 +236,7 @@ function setViewMode(mode) {
   }
 
   if (dom.controlsTitleText) {
-    if (mode === 'mesh') dom.controlsTitleText.textContent = '🦷 3D Meshes & Depth Densities';
+    if (mode === 'mesh') dom.controlsTitleText.textContent = 'Anatomical Layers';
     else if (mode === 'slice') dom.controlsTitleText.textContent = '🔬 Micro-CT Slice Scrubber';
     else dom.controlsTitleText.textContent = '✨ 3D Meshes & CT Slice Combined';
   }
@@ -325,61 +257,25 @@ function cycleViewMode() {
   setViewMode(nextMode);
 }
 
-/**
- * Set layer peel level (1 to 5).
- */
-function setPeelLevel(level, updateDom = true, updateSpatial = true) {
-  state.peelLevel = Math.max(1, Math.min(5, Number(level)));
-  const label = PEEL_LABELS[state.peelLevel] || `Level ${state.peelLevel}`;
-
-  LAYER_ORDER.forEach((layerId, idx) => {
-    const isVisible = idx < state.peelLevel;
-    state.layerVisibility[layerId] = isVisible;
-    const mesh = meshLayers.get(layerId);
-    if (mesh) mesh.visible = isVisible;
-
-    // Synchronize DOM chips
-    const chip = document.querySelector(`.layer-chip[data-layer="${layerId}"]`);
-    if (chip) {
-      chip.classList.toggle('active', isVisible);
-      chip.classList.toggle('inactive', !isVisible);
-      chip.setAttribute('aria-pressed', String(isVisible));
-    }
-  });
-
-  if (updateDom) {
-    if (dom.sliderPeel) dom.sliderPeel.value = state.peelLevel;
-    if (dom.peelVal) dom.peelVal.textContent = label;
-  }
-
-  if (updateSpatial && spatialPeelSlider) {
-    spatialPeelSlider.value = state.peelLevel;
-    if (spatialPeelText) spatialPeelText.text = label;
-  }
-}
-
-/**
- * Toggle individual density layer on/off.
- */
-function toggleIndividualLayer(layerId) {
-  const current = state.layerVisibility[layerId] !== false;
-  const next = !current;
-  state.layerVisibility[layerId] = next;
-
+function setLayerVisibility(layerId, visible) {
+  state.layerVisibility[layerId] = visible;
   const mesh = meshLayers.get(layerId);
-  if (mesh) mesh.visible = next;
+  if (mesh) mesh.visible = visible;
 
   const chip = document.querySelector(`.layer-chip[data-layer="${layerId}"]`);
   if (chip) {
-    chip.classList.toggle('active', next);
-    chip.classList.toggle('inactive', !next);
-    chip.setAttribute('aria-pressed', String(next));
+    chip.classList.toggle('active', visible);
+    chip.classList.toggle('inactive', !visible);
+    chip.setAttribute('aria-pressed', String(visible));
   }
+  const spatial = spatialLayerButtons.get(layerId);
+  if (spatial) spatial.button.label = `${visible ? 'Hide' : 'Show'} ${spatial.name}`;
 }
 
-/**
- * Set enamel translucency.
- */
+function toggleIndividualLayer(layerId) {
+  setLayerVisibility(layerId, !state.layerVisibility[layerId]);
+}
+
 function setLayerOpacity(layerId, value) {
   if (!Object.hasOwn(state.layerOpacity, layerId)) return;
   const numeric = Number(value);
@@ -400,22 +296,10 @@ function setLayerOpacity(layerId, value) {
   const output = document.querySelector(`[data-opacity-value="${layerId}"]`);
   if (slider) slider.value = percentage;
   if (output) output.textContent = `${percentage}%`;
-  if (layerId === 'Density_5_EnamelCap') {
-    state.enamelOpacity = percentage;
-    if (dom.sliderEnamelOpacity) dom.sliderEnamelOpacity.value = percentage;
-    if (dom.enamelOpacityVal) dom.enamelOpacityVal.textContent = `${percentage}%`;
-  }
 }
 
-function setEnamelOpacity(value) {
-  setLayerOpacity('Density_5_EnamelCap', value);
-}
-
-/**
- * Isolate internal pulp chamber & root canal.
- */
 function isolatePulp() {
-  setPeelLevel(1);
+  for (const id of LAYERS.values()) setLayerVisibility(id, id === 'pulp');
 }
 
 /**
@@ -444,9 +328,7 @@ async function setSlice(index, updateSpatial = true, updateDom = true) {
 
   // Update 3D slice quad position along Y (height in bounding cage)
   if (sliceMesh && volumeBox) {
-    const boxHeight = 0.24; // Physical box height in meters
-    const normalizedY = index / (state.totalSlices - 1) - 0.5; // -0.5 to +0.5
-    sliceMesh.position.y = normalizedY * boxHeight;
+    sliceMesh.position.y = ((state.totalSlices - 1) / 2 - index) * state.sliceThicknessMm * MM_TO_DISPLAY_M;
   }
 
   // Update Texture on Shader Material
@@ -548,8 +430,10 @@ function togglePlay() {
  */
 function resetSettings() {
   setViewMode('mesh');
-  setPeelLevel(5);
-  [100, 85, 80, 65, 35].forEach((opacity, index) => setLayerOpacity(LAYER_ORDER[index], opacity));
+  for (const id of LAYERS.values()) {
+    setLayerVisibility(id, true);
+    setLayerOpacity(id, 100);
+  }
   setSlice(Math.floor(state.totalSlices / 2));
   setDensity(50);
   setWindowWidth(70);
@@ -587,10 +471,8 @@ class DentalViewerScene extends xb.Script {
     // Default position: floating conveniently in front of user in AR space
     volumeGroup.position.set(-0.15, 1.35, -0.9);
 
-    // Flip the tooth and CT slices together without changing the source GLB.
-    // Keep the cage, pedestal, and grid upright; recentering preserves this flip.
+    // The anatomical export already has its crown up and shares the scan center.
     anatomyGroup = new THREE.Group();
-    anatomyGroup.rotation.x = Math.PI;
     volumeGroup.add(anatomyGroup);
 
     const boxWidth = 0.22; // ~22 cm
@@ -693,7 +575,7 @@ class DentalViewerScene extends xb.Script {
     });
 
     // 4. Slice plane mesh
-    const planeGeo = new THREE.PlaneGeometry(boxWidth, boxDepth);
+    const planeGeo = new THREE.PlaneGeometry(state.widthMm * MM_TO_DISPLAY_M, state.heightMm * MM_TO_DISPLAY_M);
     sliceMesh = new THREE.Mesh(planeGeo, sliceMaterial);
     sliceMesh.rotation.x = -Math.PI / 2;
     sliceMesh.position.y = 0;
@@ -720,21 +602,13 @@ class DentalViewerScene extends xb.Script {
       onClick: () => cycleViewMode(),
     });
 
-    // Layer Peel Slider
-    spatialPeelText = new xb.UIText({
-      text: PEEL_LABELS[5],
-      style: { fontSize: 14, color: '#38bdf8', fontWeight: 'bold' },
-    });
-
-    spatialPeelSlider = new xb.UISlider({
-      ariaLabel: 'Layer Peel Slider',
-      min: 1,
-      max: 5,
-      step: 1,
-      value: 5,
-      style: { width: '100%', height: 36 },
-      onInput: (val) => setPeelLevel(val, true, false),
-    });
+    for (const [name, id] of LAYERS) {
+      const button = new xb.UIButton({
+        label: `Hide ${name}`,
+        onClick: () => toggleIndividualLayer(id),
+      });
+      spatialLayerButtons.set(id, { button, name });
+    }
 
     // Depth Slice Text & Slider
     spatialSliceText = new xb.UIText({
@@ -819,7 +693,7 @@ class DentalViewerScene extends xb.Script {
           style: { fontSize: 20, fontWeight: 'bold', textAlign: 'center', color: '#ffffff' },
         }),
         new xb.UIText({
-          text: '5 Density Polygonal Meshes • 13µm Resolution • WebXR',
+          text: '3 Anatomical Meshes',
           style: { fontSize: 12, opacity: 0.75, textAlign: 'center', color: '#94a3b8' },
         }),
 
@@ -829,23 +703,7 @@ class DentalViewerScene extends xb.Script {
           children: [spatialModeBtn, resetBtn],
         }),
 
-        // 3D Density Peel Section
-        new xb.UIPanel({
-          style: {
-            width: '100%',
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          },
-          children: [
-            new xb.UIText({
-              text: 'Peel Anatomical Regions',
-              style: { fontSize: 13, color: '#e2e8f0' },
-            }),
-            spatialPeelText,
-          ],
-        }),
-        spatialPeelSlider,
+        ...Array.from(spatialLayerButtons.values(), ({ button }) => button),
 
         // Depth Slice Row
         new xb.UIPanel({
@@ -905,12 +763,6 @@ function initDomEvents() {
   if (dom.tabSlice) dom.tabSlice.addEventListener('click', () => setViewMode('slice'));
   if (dom.tabCombined) dom.tabCombined.addEventListener('click', () => setViewMode('combined'));
 
-  // Mesh Peel Slider
-  if (dom.sliderPeel) {
-    dom.sliderPeel.addEventListener('input', (e) => setPeelLevel(e.target.value, true, true));
-  }
-
-  // 5 Density Layer Toggle Chips
   if (dom.layerChips) {
     dom.layerChips.querySelectorAll('.layer-chip').forEach((chip) => {
       chip.addEventListener('click', () => {
@@ -963,6 +815,9 @@ function initDomEvents() {
 
   // Toggle collapsible controls
   if (dom.controlsToggle) {
+    if (window.matchMedia('(max-width: 1050px)').matches) {
+      dom.screenControls.classList.add('collapsed');
+    }
     dom.controlsToggle.addEventListener('click', () => {
       dom.screenControls.classList.toggle('collapsed');
     });
@@ -987,7 +842,7 @@ async function main() {
       state.currentSlice = Math.floor(state.totalSlices / 2);
 
       if (dom.statSlices) {
-        dom.statSlices.textContent = `${state.totalSlices} Slices • 5 Meshes`;
+        dom.statSlices.textContent = `${state.totalSlices} Slices • 3 Meshes`;
       }
       if (dom.depthSlider) {
         dom.depthSlider.max = state.totalSlices - 1;
@@ -1009,20 +864,22 @@ async function main() {
 
   options.simulator.instructions.customInstructions = [
     {
-      header: 'Dental 5-Mesh Density Explorer',
+      header: 'Dental Anatomy Explorer',
       description:
-        'Explore the density-based preview using region toggles and opacity controls. Anatomical segmentation has not yet been validated against the original STL and DICOM.',
+        'Show or hide the enamel, dentin, and pulp space with the anatomical layer controls.',
     },
   ];
 
   await xb.init(options);
 
   // Load 3D GLB Model and initial slice
-  dom.loadingSubtitle.textContent = 'Loading 5-mesh polygonal GLB model...';
+  dom.loadingSubtitle.textContent = 'Loading anatomical model (85 MB)...';
   try {
     await loadToothGLB();
   } catch (err) {
-    console.warn('GLB load notice:', err);
+    console.error('Anatomical model failed to load:', err);
+    dom.statSlices.textContent = 'Model unavailable';
+    document.getElementById('model-status').textContent = 'The anatomical model could not load. Refresh to retry.';
   }
 
   try {
@@ -1032,9 +889,7 @@ async function main() {
     console.warn('Preload notice:', err);
   }
 
-  // Initial display: 3D Meshes mode with all 5 layers active
-  setViewMode('mesh');
-  setPeelLevel(5);
+  setViewMode(gltfToothGroup ? 'mesh' : 'slice');
 
   // Hide loading screen
   if (dom.loadingOverlay) {

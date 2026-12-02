@@ -2,7 +2,7 @@
 
 Dental X BME MicroCT Project — Augmented Reality Gallery of Teeth Samples built with **Google XR Blocks**, **Three.js**, and **WebXR**.
 
-Live Site: [https://dentalar.github.io/](https://dentalar.github.io/)
+Live site: [Dental Micro-CT XR Explorer](https://franchescajaydenmiguel.github.io/dentalar.github.io/)
 
 ---
 
@@ -19,7 +19,7 @@ Live Site: [https://dentalar.github.io/](https://dentalar.github.io/)
 
 ## ⚡ Data Compression & Shrinking Pipeline
 
-Because 1.5 GB exceeds GitHub Pages recommended limits and would crash mobile WebXR WebGL memory, we built an automated preprocessing pipeline in [`scripts/convert_dicom.py`](file:///C:/Users/felix/dentalar.github.io/scripts/convert_dicom.py):
+Because 1.5 GB exceeds GitHub Pages recommended limits, we preprocess the scan with [`scripts/convert_dicom.py`](scripts/convert_dicom.py):
 
 1. **Z-Axis Subsampling (`--stride 8`)**:
    - Takes every 8th slice, reducing slice count from 1,834 to 230 slices.
@@ -42,11 +42,13 @@ py scripts/convert_dicom.py --input_dir "S2428" --stride 8 --scale 0.5 --format 
 
 ---
 
-## S2428 anatomical prototype
+## S2428 anatomical model
 
-The viewer loads `data/tooth_anatomy.glb` (85.2 MB, approximately 4.72 million triangles). The desktop and XR Blocks controls independently show or hide Enamel, Dentin, and Pulp Chamber & Root Canal. The desktop controls also adjust opacity. The layers retain the exported colors and share one crown-up model transform.
+The viewer uses the selected Native CT conservative surface in `data/tooth_anatomy_conservative.glb`. The 58.5 MB GLB contains about 4.72 million triangles. Its Meshopt compression decodes to the same positions, normals, and indices as the reviewed uncompressed conservative model. The model retains the original anatomical colors and crown-up orientation. Three.js 0.186.0 loads its matching Meshopt decoder from the existing pinned CDN import map.
 
-The legacy `data/tooth_5_densities.glb` remains available for comparison.
+The three layers can be shown, hidden, or adjusted independently. Drag the tooth with the left mouse button or use the rotation buttons and slider. Use the XR Blocks simulator mouse controls to change the view. **Recenter** returns the tooth to its starting placement. **Reset All** also restores layer and CT controls.
+
+The original anatomical and five-layer GLBs are retained. The other research models and source scans are kept locally. The conservative model was selected for its improved root surface and bounded displacement. The lossless package preserves those results while reducing download size. GitHub Pages serves the viewer as static files. Asset paths are relative to the site, including when it is hosted in a repository subdirectory.
 
 ## 🥽 WebXR & XR Blocks Architecture
 

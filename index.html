@@ -81,7 +81,18 @@
 
     <!-- 3D Polygonal Mesh Controls -->
     <div id="mesh-controls-group" class="controls-section">
-      <p class="model-status" id="model-status" role="status">S2428 anatomical segmentation prototype</p>
+      <p class="model-status" id="model-status" role="status" hidden></p>
+      <div class="layer-chips" role="group" aria-label="Tooth rotation">
+        <button type="button" class="btn-secondary" data-tooth-rotation="-1">Rotate left</button>
+        <button type="button" class="btn-secondary" data-tooth-rotation="1">Rotate right</button>
+      </div>
+      <div class="control-row">
+        <div class="control-label">
+          <label for="slider-tooth-rotation">Tooth rotation</label>
+          <output class="val" id="tooth-rotation-value" for="slider-tooth-rotation">0&deg;</output>
+        </div>
+        <input type="range" class="slider-input" id="slider-tooth-rotation" min="-180" max="180" value="0" step="1" />
+      </div>
       <div class="control-row">
         <div class="layer-chips" id="layer-chips" role="group" aria-label="Anatomical layer visibility">
           <button type="button" class="layer-chip active" data-layer="enamel" aria-pressed="true" style="--chip-color: #76d7ff;">

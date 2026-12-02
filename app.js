@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as xb from 'xrblocks';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 // Application state
 const state = {
@@ -10,6 +11,7 @@ const state = {
   currentSlice: 115,
   density: 50, // Window center (0 - 100)
   windowWidth: 70, // Window width (5 - 100)
+  toothRotation: 0,
   colorMode: 0, // 0: Grayscale, 1: Dental False-Color Heatmap
   isPlaying: false,
   sliceThicknessMm: 0.104,
@@ -32,7 +34,7 @@ const MM_TO_DISPLAY_M = DISPLAY_SCALE / 1000;
 // Texture cache and preloader
 const textureLoader = new THREE.TextureLoader();
 const textureCache = new Map();
-const gltfLoader = new GLTFLoader();
+const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 
 let sliceMaterial = null;
 let sliceMesh = null;
@@ -65,6 +67,8 @@ const dom = {
   btnToggleView: document.getElementById('btn-toggle-view'),
   btnToggleViewText: document.getElementById('btn-toggle-view-text'),
   btnRecenter: document.getElementById('btn-recenter'),
+  rotationSlider: document.getElementById('slider-tooth-rotation'),
+  rotationValue: document.getElementById('tooth-rotation-value'),
   screenControls: document.getElementById('screen-controls'),
   controlsToggle: document.getElementById('controls-toggle'),
   controlsTitleText: document.getElementById('controls-title-text'),
@@ -162,10 +166,10 @@ function startBackgroundPreloading() {
 }
 
 /**
- * Load 5-mesh polygonal GLB into the Three.js scene.
+ * Load the three anatomical meshes into the Three.js scene.
  */
 async function loadToothGLB() {
-  const glbUrl = state.manifest?.glb_path ?? 'data/tooth_anatomy.glb';
+  const glbUrl = state.manifest?.glb_path ?? 'data/tooth_anatomy_conservative.glb';
   const started = performance.now();
   const gltf = await gltfLoader.loadAsync(glbUrl, (event) => {
     const downloaded = (event.loaded / 1e6).toFixed(1);
@@ -188,6 +192,7 @@ async function loadToothGLB() {
 
   gltfToothGroup = gltf.scene;
   gltfToothGroup.scale.setScalar(DISPLAY_SCALE);
+  gltfToothGroup.visible = state.viewMode !== 'slice';
   for (const [id, mesh] of imported) {
     meshLayers.set(id, mesh);
     mesh.renderOrder = { pulp: 1, dentin: 2, enamel: 3 }[id];
@@ -196,6 +201,44 @@ async function loadToothGLB() {
   }
   anatomyGroup.add(gltfToothGroup);
   console.info(`Loaded ${imported.size} anatomical meshes in ${Math.round(performance.now() - started)} ms`);
+}
+
+function setToothRotation(value) {
+  const degrees = value < -180 || value > 180
+    ? ((value + 180) % 360 + 360) % 360 - 180
+    : value;
+  state.toothRotation = degrees;
+  if (volumeGroup) volumeGroup.rotation.y = THREE.MathUtils.degToRad(degrees);
+  dom.rotationSlider.value = Math.round(degrees);
+  dom.rotationValue.textContent = `${Math.round(degrees)}°`;
+}
+
+function enableToothDrag() {
+  const canvas = xb.core.renderer.domElement;
+  if (!(canvas instanceof HTMLCanvasElement)) return;
+  const picker = new THREE.Raycaster();
+  const bounds = new THREE.Box3();
+  let drag = null;
+
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || xb.core.session
+        || !gltfToothGroup?.visible) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouse = new THREE.Vector2(
+      (event.clientX - rect.left) / rect.width * 2 - 1,
+      1 - (event.clientY - rect.top) / rect.height * 2
+    );
+    picker.setFromCamera(mouse, xb.core.camera);
+    if (!picker.ray.intersectsBox(bounds.setFromObject(gltfToothGroup))) return;
+    drag = { id: event.pointerId, x: event.clientX };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (drag?.id !== event.pointerId) return;
+    setToothRotation(state.toothRotation + (event.clientX - drag.x) * 0.5);
+    drag.x = event.clientX;
+  });
+  canvas.addEventListener('lostpointercapture', () => { drag = null; });
 }
 
 /**
@@ -429,6 +472,7 @@ function togglePlay() {
  * Reset all settings to defaults.
  */
 function resetSettings() {
+  setToothRotation(0);
   setViewMode('mesh');
   for (const id of LAYERS.values()) {
     setLayerVisibility(id, true);
@@ -741,11 +785,6 @@ class DentalViewerScene extends xb.Script {
       }
       setSlice(nextSlice, true, true);
     }
-
-    // Gentle idle rotation of tooth model when not in active VR session
-    if (volumeGroup && !xb.core?.session) {
-      volumeGroup.rotation.y += 0.002;
-    }
   }
 }
 
@@ -753,6 +792,12 @@ class DentalViewerScene extends xb.Script {
  * Connect 2D HUD Events.
  */
 function initDomEvents() {
+  document.querySelectorAll('[data-tooth-rotation]').forEach((button) => {
+    button.addEventListener('click', () => {
+      setToothRotation(state.toothRotation + Number(button.dataset.toothRotation) * 15);
+    });
+  });
+  dom.rotationSlider.addEventListener('input', () => setToothRotation(Number(dom.rotationSlider.value)));
   // Header view toggle button
   if (dom.btnToggleView) {
     dom.btnToggleView.addEventListener('click', cycleViewMode);
@@ -808,7 +853,7 @@ function initDomEvents() {
     dom.btnRecenter.addEventListener('click', () => {
       if (volumeGroup) {
         volumeGroup.position.set(-0.15, 1.35, -0.9);
-        volumeGroup.rotation.set(0, 0, 0);
+        setToothRotation(0);
       }
     });
   }
@@ -873,13 +918,16 @@ async function main() {
   await xb.init(options);
 
   // Load 3D GLB Model and initial slice
-  dom.loadingSubtitle.textContent = 'Loading anatomical model (85 MB)...';
+  dom.loadingSubtitle.textContent = 'Loading anatomical model...';
   try {
     await loadToothGLB();
+    enableToothDrag();
   } catch (err) {
     console.error('Anatomical model failed to load:', err);
     dom.statSlices.textContent = 'Model unavailable';
-    document.getElementById('model-status').textContent = 'The anatomical model could not load. Refresh to retry.';
+    const status = document.getElementById('model-status');
+    status.hidden = false;
+    status.textContent = 'The anatomical model could not load. Refresh to retry.';
   }
 
   try {

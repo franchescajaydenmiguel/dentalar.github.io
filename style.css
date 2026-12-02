@@ -262,14 +262,6 @@ header.app-header {
   }
 }
 
-@media (min-width: 1051px) {
-  #screen-controls {
-    left: 24px;
-    width: 360px;
-    transform: none;
-  }
-}
-
 /* Anatomical layer toggle chips */
 .model-status {
   color: #cbd5e1;

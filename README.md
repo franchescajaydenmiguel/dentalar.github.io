@@ -44,11 +44,11 @@ py scripts/convert_dicom.py --input_dir "S2428" --stride 8 --scale 0.5 --format 
 
 ## S2428 anatomical model
 
-The viewer uses the selected Native CT conservative surface in `data/tooth_anatomy_conservative.glb`. The 58.5 MB GLB contains about 4.72 million triangles. Its Meshopt compression decodes to the same positions, normals, and indices as the reviewed uncompressed conservative model. The model retains the original anatomical colors and crown-up orientation. Three.js 0.186.0 loads its matching Meshopt decoder from the existing pinned CDN import map.
+The viewer uses the approved Enhanced S2428 surface in `data/tooth_anatomy_enhanced.glb`. The 58.5 MB GLB contains about 4.72 million triangles. Meshopt compression preserves the approved Enhanced positions and normals exactly. The triangle indices and pulp geometry match the previous release. The model retains the original anatomical colors and crown-up orientation. Three.js 0.186.0 loads its matching Meshopt decoder from the existing pinned CDN import map.
 
 The three layers can be shown, hidden, or adjusted independently. Drag the tooth with the left mouse button or use the rotation buttons and slider. Use the XR Blocks simulator mouse controls to change the view. **Recenter** returns the tooth to its starting placement. **Reset All** also restores layer and CT controls.
 
-The original anatomical and five-layer GLBs are retained. The other research models and source scans are kept locally. The conservative model was selected for its improved root surface and bounded displacement. The lossless package preserves those results while reducing download size. GitHub Pages serves the viewer as static files. Asset paths are relative to the site, including when it is hosted in a repository subdirectory.
+The original anatomical and five-layer GLBs are retained. The other research models and source scans are kept locally. The Enhanced model was selected for its smoother external surface. The previous release and research models remain recoverable locally and in Git history where previously tracked. GitHub Pages serves the viewer as static files. Asset paths are relative to the site, including when it is hosted in a repository subdirectory.
 
 ## 🥽 WebXR & XR Blocks Architecture
 
@@ -56,7 +56,7 @@ The web viewer leverages Google's **XR Blocks** SDK and **Three.js**:
 
 * **Retained Spatial UI (`UICard`)**:
   - A world-space, glassmorphic floating control panel built with XR Blocks' flexbox system.
-  - Supports direct raycasting, hand pinch interactions in WebXR AR, and mouse drag in the desktop simulator.
+  - Available during immersive WebXR sessions with direct raycasting and hand pinch interaction. Desktop and mobile use the on-screen controls.
 * **Dual Sliders**:
   1. **Depth Slice Slider (`UISlider`)**: Smoothly traverses through depth from crown to root (0.104 mm per step). The 3D slice plane physically glides up and down inside the anatomical bounding cage.
   2. **Density / Window Level Slider (`UISlider`)**: Adjusts density thresholding and contrast midpoint in real time on the GPU. Allows dynamic filtering from soft tissue and background wax to hard dentin and mineralized enamel.

@@ -15,3 +15,9 @@ venv/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local scan processing reports, caches, and full-resolution research meshes
+.local-scan/
+/data/tooth_anatomy.glb
+*.stl
+*.STL

@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Dental Micro-CT XR Explorer | Sample S2428</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="style.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -66,7 +67,7 @@
   <div id="screen-controls">
     <div class="controls-header" id="controls-toggle">
       <div class="controls-title">
-        <span id="controls-title-text">🦷 3D Meshes & Depth Densities</span>
+        <span id="controls-title-text">Anatomical Layers</span>
       </div>
       <span class="toggle-icon">▼</span>
     </div>
@@ -80,63 +81,42 @@
 
     <!-- 3D Polygonal Mesh Controls -->
     <div id="mesh-controls-group" class="controls-section">
-      <p class="model-status" role="note">Density-based preview: the SCANCO STL and original DICOM have not yet been registered or anatomically validated. Colors are illustrative region candidates.</p>
-      <!-- Layer Peel / Depth Slider -->
-      <div class="control-row">
-        <div class="control-label">
-          <span>Layer Peel (Density Depth)</span>
-          <span class="val" id="peel-val">All 5 Layers (Full Tooth)</span>
-        </div>
-        <input type="range" class="slider-input" id="slider-peel" min="1" max="5" value="5" step="1" />
+      <p class="model-status" id="model-status" role="status" hidden></p>
+      <div class="layer-chips" role="group" aria-label="Tooth rotation">
+        <button type="button" class="btn-secondary" data-tooth-rotation="-1">Rotate left</button>
+        <button type="button" class="btn-secondary" data-tooth-rotation="1">Rotate right</button>
       </div>
-
-      <!-- 5 Density Layer Toggle Chips -->
       <div class="control-row">
         <div class="control-label">
-          <span>Toggle Individual Layers</span>
+          <label for="slider-tooth-rotation">Tooth rotation</label>
+          <output class="val" id="tooth-rotation-value" for="slider-tooth-rotation">0&deg;</output>
         </div>
-        <div class="layer-chips" id="layer-chips">
-          <button class="layer-chip active" data-layer="Density_1_PulpCanal" style="--chip-color: #ef4444;" title="Pulp chamber and root canal lumen">
-            <span class="dot"></span>Pulp Chamber &amp; Root Canal
-          </button>
-          <button class="layer-chip active" data-layer="Density_2_InnerDentin" style="--chip-color: #f59e0b;" title="Inner Dentin">
-            <span class="dot"></span>Inner Dentin
-          </button>
-          <button class="layer-chip active" data-layer="Density_3_BulkDentin" style="--chip-color: #e2e8f0;" title="Outer Dentin">
-            <span class="dot"></span>Outer Dentin
-          </button>
-          <button class="layer-chip active" data-layer="Density_4_DEJ_Boundary" style="--chip-color: #38bdf8;" title="Dentin–Enamel Junction (DEJ)">
-            <span class="dot"></span>Dentin–Enamel Junction (DEJ)
-          </button>
-          <button class="layer-chip active" data-layer="Density_5_EnamelCap" style="--chip-color: #ffffff;" title="Enamel">
+        <input type="range" class="slider-input" id="slider-tooth-rotation" min="-180" max="180" value="0" step="1" />
+      </div>
+      <div class="control-row">
+        <div class="layer-chips" id="layer-chips" role="group" aria-label="Anatomical layer visibility">
+          <button type="button" class="layer-chip active" data-layer="enamel" aria-pressed="true" style="--chip-color: #76d7ff;">
             <span class="dot"></span>Enamel
           </button>
+          <button type="button" class="layer-chip active" data-layer="dentin" aria-pressed="true" style="--chip-color: #f5c15f;">
+            <span class="dot"></span>Dentin
+          </button>
+          <button type="button" class="layer-chip active" data-layer="pulp" aria-pressed="true" style="--chip-color: #f54f68;">
+            <span class="dot"></span>Pulp Chamber &amp; Root Canal
+          </button>
         </div>
       </div>
-
-      <!-- Independent anatomical region opacity controls -->
       <div class="control-row">
-        <div class="control-label"><label for="opacity-pulp">Pulp Chamber &amp; Root Canal opacity</label><span class="val" data-opacity-value="Density_1_PulpCanal">100%</span></div>
-        <input type="range" class="slider-input" id="opacity-pulp" data-opacity-layer="Density_1_PulpCanal" min="0" max="100" value="100" step="5" />
+        <div class="control-label"><label for="opacity-enamel">Enamel opacity</label><span class="val" data-opacity-value="enamel">100%</span></div>
+        <input type="range" class="slider-input" id="opacity-enamel" data-opacity-layer="enamel" min="0" max="100" value="100" step="5" />
       </div>
       <div class="control-row">
-        <div class="control-label"><label for="opacity-inner">Inner Dentin opacity</label><span class="val" data-opacity-value="Density_2_InnerDentin">85%</span></div>
-        <input type="range" class="slider-input" id="opacity-inner" data-opacity-layer="Density_2_InnerDentin" min="0" max="100" value="85" step="5" />
+        <div class="control-label"><label for="opacity-dentin">Dentin opacity</label><span class="val" data-opacity-value="dentin">100%</span></div>
+        <input type="range" class="slider-input" id="opacity-dentin" data-opacity-layer="dentin" min="0" max="100" value="100" step="5" />
       </div>
       <div class="control-row">
-        <div class="control-label"><label for="opacity-outer">Outer Dentin opacity</label><span class="val" data-opacity-value="Density_3_BulkDentin">80%</span></div>
-        <input type="range" class="slider-input" id="opacity-outer" data-opacity-layer="Density_3_BulkDentin" min="0" max="100" value="80" step="5" />
-      </div>
-      <div class="control-row">
-        <div class="control-label"><label for="opacity-dej">Dentin–Enamel Junction (DEJ) opacity</label><span class="val" data-opacity-value="Density_4_DEJ_Boundary">65%</span></div>
-        <input type="range" class="slider-input" id="opacity-dej" data-opacity-layer="Density_4_DEJ_Boundary" min="0" max="100" value="65" step="5" />
-      </div>
-      <div class="control-row">
-        <div class="control-label">
-          <label for="slider-enamel-opacity">Enamel opacity</label>
-          <span class="val" id="enamel-opacity-val" data-opacity-value="Density_5_EnamelCap">35%</span>
-        </div>
-        <input type="range" class="slider-input" id="slider-enamel-opacity" data-opacity-layer="Density_5_EnamelCap" min="0" max="100" value="35" step="5" />
+        <div class="control-label"><label for="opacity-pulp">Pulp Chamber &amp; Root Canal opacity</label><span class="val" data-opacity-value="pulp">100%</span></div>
+        <input type="range" class="slider-input" id="opacity-pulp" data-opacity-layer="pulp" min="0" max="100" value="100" step="5" />
       </div>
     </div>
 

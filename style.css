@@ -254,7 +254,15 @@ header.app-header {
   gap: 14px;
 }
 
-/* 5 Density Layer Toggle Chips */
+@media (min-width: 1051px) {
+  #screen-controls {
+    left: 24px;
+    width: 360px;
+    transform: none;
+  }
+}
+
+/* Anatomical layer toggle chips */
 .model-status {
   color: #cbd5e1;
   font-size: 0.8rem;

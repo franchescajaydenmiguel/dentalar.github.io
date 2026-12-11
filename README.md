@@ -2,7 +2,7 @@
 
 Dental X BME MicroCT Project — Augmented Reality Gallery of Teeth Samples built with **Google XR Blocks**, **Three.js**, and **WebXR**.
 
-Live Site: [https://dentalar.github.io/](https://dentalar.github.io/)
+Live site: [Dental Micro-CT XR Explorer](https://franchescajaydenmiguel.github.io/dentalar.github.io/)
 
 ---
 
@@ -19,7 +19,7 @@ Live Site: [https://dentalar.github.io/](https://dentalar.github.io/)
 
 ## ⚡ Data Compression & Shrinking Pipeline
 
-Because 1.5 GB exceeds GitHub Pages recommended limits and would crash mobile WebXR WebGL memory, we built an automated preprocessing pipeline in [`scripts/convert_dicom.py`](file:///C:/Users/felix/dentalar.github.io/scripts/convert_dicom.py):
+Because 1.5 GB exceeds GitHub Pages recommended limits, we preprocess the scan with [`scripts/convert_dicom.py`](scripts/convert_dicom.py):
 
 1. **Z-Axis Subsampling (`--stride 8`)**:
    - Takes every 8th slice, reducing slice count from 1,834 to 230 slices.
@@ -42,29 +42,13 @@ py scripts/convert_dicom.py --input_dir "S2428" --stride 8 --scale 0.5 --format 
 
 ---
 
-## 🦷 5-Mesh Polygonal 3D GLB Architecture
+## S2428 anatomical model
 
-In addition to 2D slice scrubbing, the scan can be visualized as a **single performant GLB container** (`data/tooth_5_densities.glb`) containing 5 distinct polygonal meshes representing depth densities and anatomical compartments:
+The viewer uses the selected Native CT conservative surface in `data/tooth_anatomy_conservative.glb`. The 58.5 MB GLB contains about 4.72 million triangles. Its Meshopt compression decodes to the same positions, normals, and indices as the reviewed uncompressed conservative model. The model retains the original anatomical colors and crown-up orientation. Three.js 0.186.0 loads its matching Meshopt decoder from the existing pinned CDN import map.
 
-1. **`Density_1_PulpCanal`** (Isovalue 7,500): Internal pulp chamber and root canal lumen (Crimson Red).
-2. **`Density_2_InnerDentin`** (Isovalue 13,500): Predentin and inner dentinal tubule boundary (Amber).
-3. **`Density_3_BulkDentin`** (Isovalue 17,500): Bulk mineralized dentin and cementum (Ivory Bone).
-4. **`Density_4_DEJ_Boundary`** (Isovalue 20,500): Dentin-Enamel Junction transition interface (Cyan Mineral).
-5. **`Density_5_EnamelCap`** (Isovalue 22,500): Hyper-dense coronal enamel cap (Translucent Pearl).
+The three layers can be shown, hidden, or adjusted independently. Drag the tooth with the left mouse button or use the rotation buttons and slider. Use the XR Blocks simulator mouse controls to change the view. **Recenter** returns the tooth to its starting placement. **Reset All** also restores layer and CT controls.
 
-### Features:
-* **Interactive Layer Peeling**: A depth slider smoothly peels layers from enamel down to the internal pulp cavity.
-* **Independent Layer Toggles**: Clickable chips allow toggling individual layers on or off.
-* **Enamel Translucency**: Tune outer enamel opacity to view internal structures while preserving the coronal silhouette.
-* **Dual/Combined Mode**: View the 3D polygonal tooth and the live 2D CT cutting plane simultaneously.
-* **Ultra-Lightweight**: Only **3.26 MB** and **~200,000 triangles** total, running at 90+ FPS in WebXR.
-
-### Running the GLB Converter
-```bash
-py scripts/dicom_to_glb.py --input_dir "S2428" --output "data/tooth_5_densities.glb" --stride 8 --scale 0.5 --max_faces 40000
-```
-
----
+The original anatomical and five-layer GLBs are retained. The other research models and source scans are kept locally. The conservative model was selected for its improved root surface and bounded displacement. The lossless package preserves those results while reducing download size. GitHub Pages serves the viewer as static files. Asset paths are relative to the site, including when it is hosted in a repository subdirectory.
 
 ## 🥽 WebXR & XR Blocks Architecture
 
@@ -89,7 +73,7 @@ The web viewer leverages Google's **XR Blocks** SDK and **Three.js**:
 
 ```bash
 # Start a local web server
-py -m http.server 8000
+python -m http.server 8000 --bind 127.0.0.1
 
 # Open in browser
 http://localhost:8000

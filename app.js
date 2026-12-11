@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 // Application state
 const state = {
   manifest: null,
-  viewMode: 'mesh', // 'mesh', 'slice', 'combined'
+  viewMode: 'mesh',
   totalSlices: 230,
   currentSlice: 115,
   density: 50, // Window center (0 - 100)
@@ -31,7 +31,7 @@ const LAYERS = new Map([
 const DISPLAY_SCALE = 10; // glTF is in meters; show a ~24 cm specimen.
 const MM_TO_DISPLAY_M = DISPLAY_SCALE / 1000;
 
-// Texture cache and preloader
+// On-demand CT texture cache
 const textureLoader = new THREE.TextureLoader();
 const textureCache = new Map();
 const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -42,6 +42,8 @@ let volumeBox = null;
 let volumeGroup = null;
 let anatomyGroup = null;
 let gltfToothGroup = null;
+const pendingSlices = new Map();
+const localToothBounds = new THREE.Box3();
 const meshLayers = new Map();
 
 // Spatial UI element references
@@ -76,7 +78,6 @@ const dom = {
   // Tabs
   tabMesh: document.getElementById('tab-mesh'),
   tabSlice: document.getElementById('tab-slice'),
-  tabCombined: document.getElementById('tab-combined'),
 
   // Mesh Controls
   meshControlsGroup: document.getElementById('mesh-controls-group'),
@@ -111,8 +112,9 @@ function getSliceTexture(index) {
       : `slice_${String(index).padStart(4, '0')}.png`;
 
   const url = `data/slices/${fileName}`;
+  if (pendingSlices.has(index)) return pendingSlices.get(index);
 
-  return new Promise((resolve, reject) => {
+  const pending = new Promise((resolve, reject) => {
     textureLoader.load(
       url,
       (tex) => {
@@ -121,55 +123,30 @@ function getSliceTexture(index) {
         tex.generateMipmaps = false;
         tex.colorSpace = THREE.NoColorSpace;
         textureCache.set(index, tex);
+        if (textureCache.size > 24) {
+          const displayed = sliceMaterial?.uniforms.uTexture.value;
+          for (const [key, texture] of textureCache) {
+            if (texture === displayed || key === index) continue;
+            textureCache.delete(key);
+            texture.dispose();
+            break;
+          }
+        }
         resolve(tex);
       },
       undefined,
       reject
     );
-  });
-}
-
-/**
- * Preload initial slices around current slice.
- */
-async function preloadNearbySlices(centerIndex, radius = 5) {
-  const start = Math.max(0, centerIndex - radius);
-  const end = Math.min(state.totalSlices - 1, centerIndex + radius);
-  const promises = [];
-  for (let i = start; i <= end; i++) {
-    if (!textureCache.has(i)) {
-      promises.push(getSliceTexture(i));
-    }
-  }
-  await Promise.all(promises);
-}
-
-/**
- * Progressive background loader for remaining slices.
- */
-function startBackgroundPreloading() {
-  let idx = 0;
-  const step = () => {
-    if (idx >= state.totalSlices) return;
-    if (!textureCache.has(idx)) {
-      getSliceTexture(idx).then(() => {
-        const pct = Math.round((textureCache.size / state.totalSlices) * 100);
-        if (dom.progressBar && pct < 100) {
-          dom.progressBar.style.width = `${pct}%`;
-        }
-      });
-    }
-    idx++;
-    setTimeout(step, 25);
-  };
-  setTimeout(step, 200);
+  }).finally(() => pendingSlices.delete(index));
+  pendingSlices.set(index, pending);
+  return pending;
 }
 
 /**
  * Load the three anatomical meshes into the Three.js scene.
  */
 async function loadToothGLB() {
-  const glbUrl = state.manifest?.glb_path ?? 'data/tooth_anatomy_conservative.glb';
+  const glbUrl = state.manifest?.glb_path ?? 'data/tooth_anatomy_enhanced.glb';
   const started = performance.now();
   const gltf = await gltfLoader.loadAsync(glbUrl, (event) => {
     const downloaded = (event.loaded / 1e6).toFixed(1);
@@ -199,6 +176,7 @@ async function loadToothGLB() {
     mesh.visible = state.layerVisibility[id];
     setLayerOpacity(id, state.layerOpacity[id]);
   }
+  localToothBounds.setFromObject(gltfToothGroup);
   anatomyGroup.add(gltfToothGroup);
   console.info(`Loaded ${imported.size} anatomical meshes in ${Math.round(performance.now() - started)} ms`);
 }
@@ -214,14 +192,30 @@ function setToothRotation(value) {
 }
 
 function enableToothDrag() {
-  const canvas = xb.core.renderer.domElement;
+  const renderer = xb.core.renderer;
+  const canvas = renderer.domElement;
   if (!(canvas instanceof HTMLCanvasElement)) return;
   const picker = new THREE.Raycaster();
   const bounds = new THREE.Box3();
   let drag = null;
+  let frame = 0;
+
+  function applyDrag() {
+    frame = 0;
+    if (!drag) return;
+    setToothRotation(drag.rotation + (drag.latestX - drag.startX) * 0.5);
+  }
+
+  function endDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    if (frame) cancelAnimationFrame(frame);
+    applyDrag();
+    renderer.setPixelRatio(drag.pixelRatio);
+    drag = null;
+  }
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.pointerType !== 'mouse' || event.button !== 0 || xb.core.session
+    if (drag || event.pointerType !== 'mouse' || event.button !== 0 || renderer.xr.isPresenting
         || !gltfToothGroup?.visible) return;
     const rect = canvas.getBoundingClientRect();
     const mouse = new THREE.Vector2(
@@ -229,25 +223,29 @@ function enableToothDrag() {
       1 - (event.clientY - rect.top) / rect.height * 2
     );
     picker.setFromCamera(mouse, xb.core.camera);
-    if (!picker.ray.intersectsBox(bounds.setFromObject(gltfToothGroup))) return;
-    drag = { id: event.pointerId, x: event.clientX };
+    anatomyGroup.updateWorldMatrix(true, false);
+    bounds.copy(localToothBounds).applyMatrix4(anatomyGroup.matrixWorld);
+    if (!picker.ray.intersectsBox(bounds)) return;
     canvas.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, startX: event.clientX, latestX: event.clientX,
+      rotation: state.toothRotation, pixelRatio: renderer.getPixelRatio() };
+    renderer.setPixelRatio(Math.min(drag.pixelRatio, 0.85));
   });
   canvas.addEventListener('pointermove', (event) => {
     if (drag?.id !== event.pointerId) return;
-    setToothRotation(state.toothRotation + (event.clientX - drag.x) * 0.5);
-    drag.x = event.clientX;
+    drag.latestX = event.clientX;
+    if (!frame) frame = requestAnimationFrame(applyDrag);
   });
-  canvas.addEventListener('lostpointercapture', () => { drag = null; });
+  canvas.addEventListener('lostpointercapture', endDrag);
 }
 
 /**
- * Update active view mode ('mesh', 'slice', or 'combined').
+ * Update active view mode ('mesh' or 'slice').
  */
 function setViewMode(mode) {
   state.viewMode = mode;
-  const isMesh = mode === 'mesh' || mode === 'combined';
-  const isSlice = mode === 'slice' || mode === 'combined';
+  const isMesh = mode === 'mesh';
+  const isSlice = mode === 'slice';
 
   if (gltfToothGroup) {
     gltfToothGroup.visible = isMesh;
@@ -256,8 +254,10 @@ function setViewMode(mode) {
     sliceMesh.visible = isSlice;
   }
 
+  if (isSlice && sliceMaterial) void setSlice(state.currentSlice);
+
   // Update tabs
-  [dom.tabMesh, dom.tabSlice, dom.tabCombined].forEach((tab) => {
+  [dom.tabMesh, dom.tabSlice].forEach((tab) => {
     if (tab) {
       tab.classList.toggle('active', tab.dataset.mode === mode);
     }
@@ -267,7 +267,6 @@ function setViewMode(mode) {
   if (dom.btnToggleViewText) {
     if (mode === 'mesh') dom.btnToggleViewText.textContent = '🦷 3D Meshes';
     else if (mode === 'slice') dom.btnToggleViewText.textContent = '🔬 2D Slices';
-    else dom.btnToggleViewText.textContent = '✨ Combined';
   }
 
   // Update panel display
@@ -281,23 +280,20 @@ function setViewMode(mode) {
   if (dom.controlsTitleText) {
     if (mode === 'mesh') dom.controlsTitleText.textContent = 'Anatomical Layers';
     else if (mode === 'slice') dom.controlsTitleText.textContent = '🔬 Micro-CT Slice Scrubber';
-    else dom.controlsTitleText.textContent = '✨ 3D Meshes & CT Slice Combined';
   }
 
   // Synchronize 3D Spatial UI
   if (spatialModeBtn) {
-    const labels = { mesh: 'Mode: 3D Mesh', slice: 'Mode: 2D Slices', combined: 'Mode: Combined' };
+    const labels = { mesh: 'Mode: 3D Mesh', slice: 'Mode: 2D Slices' };
     spatialModeBtn.label = labels[mode] || 'Mode';
   }
 }
 
 /**
- * Cycle view mode: mesh -> slice -> combined -> mesh.
+ * Switch between meshes and slices.
  */
 function cycleViewMode() {
-  const nextMode =
-    state.viewMode === 'mesh' ? 'slice' : state.viewMode === 'slice' ? 'combined' : 'mesh';
-  setViewMode(nextMode);
+  setViewMode(state.viewMode === 'mesh' ? 'slice' : 'mesh');
 }
 
 function setLayerVisibility(layerId, visible) {
@@ -330,9 +326,12 @@ function setLayerOpacity(layerId, value) {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach((material) => {
       material.opacity = percentage / 100;
-      material.transparent = percentage < 100;
-      material.depthWrite = percentage >= 100;
-      material.needsUpdate = true;
+      const transparent = percentage < 100;
+      if (material.transparent !== transparent) {
+        material.transparent = transparent;
+        material.depthWrite = !transparent;
+        material.needsUpdate = true;
+      }
     });
   }
   const slider = document.querySelector(`[data-opacity-layer="${layerId}"]`);
@@ -377,7 +376,7 @@ async function setSlice(index, updateSpatial = true, updateDom = true) {
   // Update Texture on Shader Material
   try {
     const tex = await getSliceTexture(index);
-    if (sliceMaterial && sliceMaterial.uniforms.uTexture) {
+    if (state.viewMode === 'slice' && state.currentSlice === index && sliceMaterial) {
       sliceMaterial.uniforms.uTexture.value = tex;
       sliceMaterial.uniformsNeedUpdate = true;
     }
@@ -385,8 +384,6 @@ async function setSlice(index, updateSpatial = true, updateDom = true) {
     console.error(`Error loading slice texture ${index}:`, err);
   }
 
-  // Preload surrounding slices
-  preloadNearbySlices(index, 6);
 }
 
 /**
@@ -478,7 +475,8 @@ function resetSettings() {
     setLayerVisibility(id, true);
     setLayerOpacity(id, 100);
   }
-  setSlice(Math.floor(state.totalSlices / 2));
+  state.currentSlice = Math.floor(state.totalSlices / 2);
+  if (dom.depthSlider) dom.depthSlider.value = state.currentSlice;
   setDensity(50);
   setWindowWidth(70);
   if (state.colorMode !== 0) toggleColorMode();
@@ -492,7 +490,7 @@ class DentalViewerScene extends xb.Script {
   init() {
     this.setupLighting();
     this.setupVolumeVisualization();
-    this.setupSpatialUI();
+
   }
 
   setupLighting() {
@@ -641,14 +639,14 @@ class DentalViewerScene extends xb.Script {
 
     // Mode Toggle Button in Spatial UI
     spatialModeBtn = new xb.UIButton({
-      label: 'Mode: 3D Mesh',
+      label: state.viewMode === 'mesh' ? 'Mode: 3D Mesh' : 'Mode: 2D Slices',
       style: { flexGrow: 1 },
       onClick: () => cycleViewMode(),
     });
 
     for (const [name, id] of LAYERS) {
       const button = new xb.UIButton({
-        label: `Hide ${name}`,
+        label: `${state.layerVisibility[id] ? 'Hide' : 'Show'} ${name}`,
         onClick: () => toggleIndividualLayer(id),
       });
       spatialLayerButtons.set(id, { button, name });
@@ -702,13 +700,13 @@ class DentalViewerScene extends xb.Script {
     });
 
     spatialColorBtn = new xb.UIButton({
-      label: 'Colormap',
+      label: state.colorMode === 1 ? 'Heatmap' : 'Grayscale',
       style: { flexGrow: 1 },
       onClick: () => toggleColorMode(),
     });
 
     spatialPlayBtn = new xb.UIButton({
-      label: 'Auto-Play',
+      label: state.isPlaying ? 'Pause' : 'Auto-Play',
       style: { flexGrow: 1 },
       onClick: () => togglePlay(),
     });
@@ -774,16 +772,28 @@ class DentalViewerScene extends xb.Script {
 
     card.position.set(0.44, 1.35, -0.85);
     card.rotation.y = -0.32;
-    this.add(card);
+    return card;
   }
 
   update() {
-    if (state.isPlaying && (state.viewMode === 'slice' || state.viewMode === 'combined')) {
-      let nextSlice = state.currentSlice + 1;
-      if (nextSlice >= state.totalSlices) {
-        nextSlice = 0;
-      }
-      setSlice(nextSlice, true, true);
+    const presenting = Boolean(xb.core.renderer?.xr.isPresenting);
+    if (presenting && !this.spatialAttached) {
+      this.spatialCard ??= this.setupSpatialUI();
+      this.add(this.spatialCard);
+      this.spatialAttached = true;
+    } else if (!presenting && this.spatialAttached) {
+      this.spatialCard.removeFromParent();
+      this.spatialAttached = false;
+    }
+
+    const now = performance.now();
+    if (state.isPlaying && state.viewMode === 'slice' && !this.loadingSlice
+        && now >= (this.nextSliceAt ?? 0)) {
+      this.nextSliceAt = now + 100;
+      this.loadingSlice = true;
+      setSlice((state.currentSlice + 1) % state.totalSlices).finally(() => {
+        this.loadingSlice = false;
+      });
     }
   }
 }
@@ -806,7 +816,6 @@ function initDomEvents() {
   // View Mode Tabs
   if (dom.tabMesh) dom.tabMesh.addEventListener('click', () => setViewMode('mesh'));
   if (dom.tabSlice) dom.tabSlice.addEventListener('click', () => setViewMode('slice'));
-  if (dom.tabCombined) dom.tabCombined.addEventListener('click', () => setViewMode('combined'));
 
   if (dom.layerChips) {
     dom.layerChips.querySelectorAll('.layer-chip').forEach((chip) => {
@@ -916,8 +925,11 @@ async function main() {
   ];
 
   await xb.init(options);
+  // Bound the standard canvas cost on high-density screens. WebXR uses its own framebuffer.
+  const renderer = xb.core.renderer;
+  renderer.setPixelRatio(Math.min(renderer.getPixelRatio(), 1.5));
 
-  // Load 3D GLB Model and initial slice
+  // Load the anatomical model before enabling the 3D controls.
   dom.loadingSubtitle.textContent = 'Loading anatomical model...';
   try {
     await loadToothGLB();
@@ -930,13 +942,6 @@ async function main() {
     status.textContent = 'The anatomical model could not load. Refresh to retry.';
   }
 
-  try {
-    await preloadNearbySlices(state.currentSlice, 3);
-    await setSlice(state.currentSlice);
-  } catch (err) {
-    console.warn('Preload notice:', err);
-  }
-
   setViewMode(gltfToothGroup ? 'mesh' : 'slice');
 
   // Hide loading screen
@@ -944,8 +949,6 @@ async function main() {
     dom.loadingOverlay.classList.add('hidden');
   }
 
-  // Background progressive preloading for slice scrubber
-  startBackgroundPreloading();
 }
 
 // Start application
